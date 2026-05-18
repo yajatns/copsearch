@@ -758,6 +758,21 @@ def _cmd_fork(argv: list[str]) -> None:
         print(f"  Resume: copilot --resume={new_id}")
 
     if args.resume:
+        # Match TUI._resume_session: chdir to the session's cwd so the
+        # resumed copilot sees the same working directory as the source
+        # (workspace.yaml carries the source cwd verbatim). Fall back to
+        # $HOME if the directory is gone / inaccessible so we never leave
+        # the user stranded in a deleted dir.
+        target = src.cwd
+        home_dir = os.path.expanduser("~")
+        try:
+            os.chdir(target)
+        except (FileNotFoundError, NotADirectoryError, PermissionError, OSError) as exc:
+            print(
+                f"⚠ Cannot enter {target} ({exc}); resuming from {home_dir}",
+                file=sys.stderr,
+            )
+            os.chdir(home_dir)
         os.execvp("copilot", ["copilot", f"--resume={new_id}"])
 
 

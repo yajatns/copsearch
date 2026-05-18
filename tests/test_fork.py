@@ -230,7 +230,7 @@ def test_fork_into_separate_base_dir(tmp_path: Path):
     assert new_dir.exists()
 
 
-def test_fork_rewrites_sessionId_in_events(tmp_path: Path):
+def test_fork_rewrites_session_id_in_events(tmp_path: Path):
     """Copilot CLI reads ``data.sessionId`` from session.start when resuming
     and writes its inuse.<pid>.lock under that id's directory. If the fork
     keeps the source's sessionId, the fork's lock lands in the *source's*
@@ -270,7 +270,7 @@ def test_fork_rewrites_sessionId_in_events(tmp_path: Path):
     assert new_id not in src_body
 
 
-def test_fork_sessionId_rewrite_is_localized(tmp_path: Path):
+def test_fork_session_id_rewrite_is_localized(tmp_path: Path):
     """The rewrite must only target the literal ``"sessionId":"<src>"`` token,
     not arbitrary occurrences of the source id (e.g. inside message text)."""
     src_id = "bbbbbbbb-2222-2222-2222-222222222222"
