@@ -310,7 +310,13 @@ def fork_session(
             sidecar_payload["forked_at_event"] = forked_at_event
         from copsearch.sidecar import write_sidecar
 
-        write_sidecar(tmp_dir, sidecar_payload)
+        if not write_sidecar(tmp_dir, sidecar_payload):
+            # The sidecar is the durable source of truth once Copilot
+            # rewrites workspace.yaml. Publishing a fork without it would
+            # silently lose throw-away / provenance markers, so refuse.
+            raise ForkError(
+                f"Failed to write durable sidecar at {tmp_dir / '.copsearch.json'}"
+            )
 
         # 5. Atomic publish.
         os.rename(tmp_dir, final_dir)

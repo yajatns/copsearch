@@ -448,3 +448,24 @@ def test_set_throwaway_persists_to_sidecar(tmp_path: Path):
 
     assert s.set_throwaway(False) is True
     assert read_sidecar(new_dir)["throwaway"] is False
+
+
+def test_fork_aborts_when_sidecar_write_fails(tmp_path: Path, monkeypatch):
+    """If the durable .copsearch.json cannot be written, the fork must
+    be rejected — publishing a fork without the sidecar would silently
+    drop throw-away/provenance markers as soon as Copilot rewrites
+    workspace.yaml."""
+    src = _make_source(tmp_path)
+
+    import copsearch.sidecar as _sc_mod
+
+    def _always_fail(*_a, **_kw):
+        return False
+
+    monkeypatch.setattr(_sc_mod, "write_sidecar", _always_fail, raising=True)
+
+    with pytest.raises(ForkError, match="sidecar"):
+        fork_session(src)
+
+    leftovers = [p for p in src.parent.iterdir() if p.name.startswith(".fork-")]
+    assert leftovers == [], f"tempdir leaked: {leftovers}"
