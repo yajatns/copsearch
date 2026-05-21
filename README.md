@@ -312,6 +312,38 @@ Active sessions (those still being appended to) are always re-parsed —
 their cache would be stale by the time it lands. Idle sessions are cached
 once and reused until events.jsonl gets newer.
 
+## Full-text search
+
+Beyond the substring filter you can type in the TUI's `/` box, copsearch
+maintains a SQLite FTS5 index over the **actual conversation content** of
+every session — user prompts, assistant replies, tool calls, plan-mode
+text and session summaries. That lets you find a session by what was
+discussed inside it instead of guessing at the auto-generated title.
+
+The index lives at `~/.copsearch/index.db` and refreshes itself in a
+background thread whenever you launch the TUI — no manual maintenance
+needed. While the first pass is warming, search-as-you-type silently
+falls back to substring matching, and the status bar shows
+`🔍 indexing 12/87` so you know it's working.
+
+Stemming (`porter unicode61`) means "fork" matches "forking"/"forked"
+automatically, and partial tokens get a `*` prefix wildcard so search
+results update on every keystroke.
+
+```bash
+# One-shot search from the command line
+copsearch search "funeth driver crash"
+
+# Manage the index
+copsearch search --stats        # rows, size, stale-session count
+copsearch search --refresh      # index any stale or missing sessions
+copsearch search --rebuild      # nuke and re-index everything
+copsearch search --vacuum       # drop rows for sessions deleted on disk
+```
+
+The first index build is ~7 s for 100 sessions and produces a ~25 MB
+database. After that, only newly-modified sessions get re-indexed.
+
 ## How It Works
 
 `copsearch` reads session data from `~/.copilot/session-state/`:

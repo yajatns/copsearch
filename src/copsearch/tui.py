@@ -6,9 +6,11 @@ import curses
 import os
 import subprocess
 import sys
+import threading
 from datetime import datetime, timezone
 
 from copsearch.filters import filter_sessions
+from copsearch.search_index import SearchIndex, start_background_refresh
 from copsearch.session import Session
 
 
@@ -39,6 +41,31 @@ class TUI:
         self.detail_scroll = 0
         self.message = initial_message
         self.sort_key = "updated"  # updated | project | branch
+
+        # Search index: built lazily in a background daemon thread so the
+        # TUI never blocks on first paint. Until the index is warm,
+        # ``filter_sessions`` falls back to substring matching.
+        self._index_lock = threading.Lock()
+        self._index_progress: tuple[int, int] | None = None  # (done, total)
+        self._index_done = False
+        try:
+            self.search_index: SearchIndex | None = SearchIndex()
+            start_background_refresh(
+                self.all_sessions,
+                self.search_index,
+                progress_cb=self._on_index_progress,
+            )
+        except Exception:
+            # If the index can't be opened (e.g. disk full, FTS5 missing),
+            # the TUI still works — search just stays substring-only.
+            self.search_index = None
+            self._index_done = True
+
+    def _on_index_progress(self, done: int, total: int, _sid: str) -> None:
+        with self._index_lock:
+            self._index_progress = (done, total)
+            if done >= total:
+                self._index_done = True
 
     def run(self) -> None:
         """Launch the interactive TUI."""
@@ -167,6 +194,12 @@ class TUI:
 
         # Status bar
         status = f" {len(self.sessions)}/{len(self.all_sessions)} sessions"
+        with self._index_lock:
+            prog = self._index_progress
+            done = self._index_done
+        if prog and not done:
+            d, t = prog
+            status += f"  |  🔍 indexing {d}/{t}"
         if self.message:
             status += f"  |  {self.message}"
         self._addstr(h - 2, 0, status[:w].ljust(w), curses.color_pair(4))
@@ -481,6 +514,7 @@ class TUI:
             since=self.filter_since,
             query=self.filter_text,
             throwaway_only=self.filter_throwaway,
+            search_index=self.search_index,
         )
         if self.filter_active:
             self.sessions = [s for s in self.sessions if s.is_active]

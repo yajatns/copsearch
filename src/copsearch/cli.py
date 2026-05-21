@@ -15,7 +15,7 @@ from copsearch.filters import filter_sessions
 from copsearch.session import Session, load_sessions
 from copsearch.tui import TUI
 
-SUBCOMMANDS = {"view", "render", "index", "cache", "fork", "repair-forks"}
+SUBCOMMANDS = {"view", "render", "index", "cache", "fork", "repair-forks", "search"}
 
 
 def _throwaway_nudge(sessions: list[Session]) -> str | None:
@@ -214,6 +214,8 @@ def _dispatch_subcommand(cmd: str, argv: list[str]) -> None:
         return _cmd_fork(argv)
     if cmd == "repair-forks":
         return _cmd_repair_forks(argv)
+    if cmd == "search":
+        return _cmd_search(argv)
     print(f"Unknown subcommand: {cmd}", file=sys.stderr)
     sys.exit(2)
 
@@ -774,6 +776,93 @@ def _cmd_fork(argv: list[str]) -> None:
             )
             os.chdir(home_dir)
         os.execvp("copilot", ["copilot", f"--resume={new_id}"])
+
+
+# ── search subcommand ───────────────────────────────────────────────────────
+
+
+def _cmd_search(argv: list[str]) -> None:
+    """copsearch search <query> | --rebuild | --stats | --vacuum
+
+    Manage the SQLite FTS5 full-text index over session conversations.
+
+    Without flags, runs a one-shot search and prints session ids ranked by
+    BM25 relevance. ``--rebuild`` wipes and re-indexes; ``--stats`` shows
+    size; ``--vacuum`` drops rows for sessions that no longer exist on disk.
+    """
+    parser = argparse.ArgumentParser(
+        prog="copsearch search",
+        description="Manage / query the full-text search index.",
+    )
+    parser.add_argument("query", nargs="?", default="", help="Search terms")
+    parser.add_argument(
+        "--rebuild", action="store_true", help="Wipe and re-index every session"
+    )
+    parser.add_argument(
+        "--refresh", action="store_true",
+        help="Index any stale or missing sessions (cheap, default for normal use)",
+    )
+    parser.add_argument("--stats", action="store_true", help="Show index size and freshness")
+    parser.add_argument(
+        "--vacuum", action="store_true",
+        help="Garbage-collect rows for sessions no longer on disk",
+    )
+    parser.add_argument("--limit", type=int, default=20, help="Max search results")
+    parser.add_argument("-q", "--quiet", action="store_true", help="No progress output")
+    args = parser.parse_args(argv)
+
+    from copsearch.search_index import SearchIndex, refresh_index
+
+    index = SearchIndex()
+    sessions = load_sessions()
+    by_id = {s.id: s for s in sessions}
+
+    if args.rebuild:
+        print(f"Rebuilding index over {len(sessions)} session(s)…")
+        total = index.rebuild(sessions)
+        print(f"Indexed {total} messages.")
+        return
+
+    if args.refresh:
+        def cb(done: int, total: int, sid: str) -> None:
+            if not args.quiet:
+                s = by_id.get(sid)
+                summary = s.display_summary[:50] if s else ""
+                print(f"  [{done}/{total}] {sid[:8]}  {summary}")
+        n = refresh_index(sessions, index, progress_cb=cb)
+        print(f"Refreshed {n} session(s).")
+        return
+
+    if args.vacuum:
+        removed = index.gc(s.id for s in sessions)
+        print(f"Removed {removed} orphan session(s) from index.")
+        return
+
+    if args.stats:
+        st = index.stats(sessions)
+        print(f"Index database: {st.db_path}")
+        print(f"Sessions indexed: {st.sessions}")
+        print(f"Messages indexed: {st.messages}")
+        print(f"Database size:    {_humanize_bytes(st.db_bytes)}")
+        print(f"Stale sessions:   {st.stale_sessions} (need re-index)")
+        return
+
+    if not args.query:
+        parser.print_help()
+        return
+
+    # One-shot search: ensure freshness first so results aren't stale.
+    refresh_index(sessions, index)
+    hits = index.search(args.query, limit=args.limit)
+    if not hits:
+        print("No results.")
+        return
+    for sid in hits:
+        s = by_id.get(sid)
+        if s is None:
+            continue
+        when = s.updated_at.strftime("%Y-%m-%d %H:%M") if s.updated_at else "—"
+        print(f"  {sid[:8]}  {when}  {s.project[:20]:20s}  {s.display_summary[:60]}")
 
 
 if __name__ == "__main__":
