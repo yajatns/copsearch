@@ -32,7 +32,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,19 +78,23 @@ class SearchIndex:
     # ── Connection / schema ──────────────────────────────────────────────
 
     def _connect(self) -> sqlite3.Connection:
-        if self._conn is not None:
-            return self._conn
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(
-            self.db_path,
-            check_same_thread=False,  # background indexer + foreground search
-            isolation_level=None,  # explicit transactions only
-        )
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        self._bootstrap(conn)
-        self._conn = conn
-        return conn
+        # Take the lock around the full check-and-create so two threads
+        # racing on the first call can't both build a connection and leak
+        # one. After bootstrap this becomes a cheap uncontended acquire.
+        with self._lock:
+            if self._conn is not None:
+                return self._conn
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(
+                self.db_path,
+                check_same_thread=False,  # background indexer + foreground search
+                isolation_level=None,  # explicit transactions only
+            )
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            self._bootstrap(conn)
+            self._conn = conn
+            return conn
 
     def _bootstrap(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
@@ -321,37 +325,40 @@ def refresh_index(
     sessions: list[Session],
     index: SearchIndex,
     *,
-    progress_cb: callable[[int, int, str], None] | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> int:
     """Bring ``index`` up to date with the supplied session list.
 
     Indexes any stale/missing sessions, garbage-collects rows for sessions no
-    longer present, and returns the count of sessions (re)indexed.
-    ``progress_cb(done, total, session_id)`` fires after each upsert and may
-    raise to abort.
+    longer present, and returns the count of sessions successfully (re)indexed
+    — sessions that fail with OSError/sqlite3.Error are skipped and not
+    counted. ``progress_cb(done, total, session_id)`` fires after each
+    successful upsert and may raise to abort.
     """
     stale = [s for s in sessions if index.needs_reindex(s)]
     total = len(stale)
+    succeeded = 0
     for i, s in enumerate(stale, 1):
         try:
             index.upsert_session(s)
         except (OSError, sqlite3.Error):
             # Skip — one bad session must not kill the whole refresh.
             continue
+        succeeded += 1
         if progress_cb is not None:
             try:
                 progress_cb(i, total, s.id)
             except Exception:
-                return i
+                return succeeded
     index.gc(s.id for s in sessions)
-    return total
+    return succeeded
 
 
 def start_background_refresh(
     sessions: list[Session],
     index: SearchIndex,
     *,
-    progress_cb: callable[[int, int, str], None] | None = None,
+    progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> threading.Thread:
     """Spawn a daemon thread that runs :func:`refresh_index`. Returns it so
     callers can ``join()`` if they ever want to (the TUI doesn't)."""

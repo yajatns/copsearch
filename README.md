@@ -327,7 +327,7 @@ falls back to substring matching, and the status bar shows
 `🔍 indexing 12/87` so you know it's working.
 
 Stemming (`porter unicode61`) means "fork" matches "forking"/"forked"
-automatically, and partial tokens get a `*` prefix wildcard so search
+automatically, and partial tokens get a `*` suffix wildcard so search
 results update on every keystroke.
 
 ```bash

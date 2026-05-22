@@ -88,7 +88,7 @@ def test_upsert_and_search(tmp_path: Path, index: SearchIndex):
     assert hits == ["22222222-2222-2222-2222-222222222222"]
 
 
-def test_prefix_search_search_as_you_type(tmp_path: Path, index: SearchIndex):
+def test_prefix_search_as_you_type(tmp_path: Path, index: SearchIndex):
     _make_session_with_events(
         tmp_path,
         "11111111-1111-1111-1111-111111111111",
