@@ -116,3 +116,40 @@ def test_throwaway_only_filter(tmp_path: Path):
 
     result_all = filter_sessions(sessions)
     assert len(result_all) == 3
+
+
+def test_search_index_ranks_results(tmp_path: Path):
+    """When a SearchIndex is supplied, query path uses FTS ranking."""
+    from copsearch.search_index import SearchIndex
+
+    _make_session_dir(tmp_path, "11111111-1111-1111-1111-111111111111", summary="hello")
+    _make_session_dir(tmp_path, "22222222-2222-2222-2222-222222222222", summary="world")
+
+    # Synthesize events.jsonl so the indexer has user text to consume.
+    (tmp_path / "11111111-1111-1111-1111-111111111111" / "events.jsonl").write_text(
+        '{"type":"user.message","data":{"content":"fix the funeth driver"}}\n'
+    )
+    (tmp_path / "22222222-2222-2222-2222-222222222222" / "events.jsonl").write_text(
+        '{"type":"user.message","data":{"content":"update readme"}}\n'
+    )
+
+    sessions = load_sessions(tmp_path)
+    index = SearchIndex(tmp_path / "index.db")
+    for s in sessions:
+        index.upsert_session(s)
+
+    result = filter_sessions(sessions, query="funeth", search_index=index)
+    assert len(result) == 1
+    assert result[0].id == "11111111-1111-1111-1111-111111111111"
+
+
+def test_search_index_falls_back_to_substring(tmp_path: Path):
+    """If FTS returns no hits, substring match still runs."""
+    from copsearch.search_index import SearchIndex
+
+    _make_session_dir(tmp_path, "11111111-1111-1111-1111-111111111111", summary="OAuth refresh")
+    sessions = load_sessions(tmp_path)
+    index = SearchIndex(tmp_path / "index.db")
+    # Empty index — FTS returns nothing → fallback substring path finds via summary.
+    result = filter_sessions(sessions, query="oauth", search_index=index)
+    assert len(result) == 1
